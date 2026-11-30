@@ -164,7 +164,7 @@ if __name__ == "__main__":
     parser.add_argument("-d", "--data_dir", help="Path to a folder with two subfolders named training and testing containing paired audio (.mp3 or .wav) and transcript (.eaf or .TextGrid) files")
     parser.add_argument("-o", "--output_dir", help="Path where training and testing directories containing huggingface datasets will be created")
     parser.add_argument("-t", "--tier", default="sentence", help="Name or part of name of the tier in each transcript from which the training labels should be drawn")
-    args = args = vars(parser.parse_args())
+    args = vars(parser.parse_args())
 
     create_dataset_from_dir(Path(args['data_dir']).joinpath("training/"), "training", Path(args['output_dir']), tar_tier_type=args['tier'])
     create_dataset_from_dir(Path(args['data_dir']).joinpath("testing/"), "testing", Path(args['output_dir']), tar_tier_type=args['tier'])

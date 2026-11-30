@@ -11,7 +11,10 @@ from pympi import Eaf, TextGrid
 from importlib import resources as il_resources
 from wav2vec2fasr import resources
 import json, unicodedata
-
+try:
+    from datasets import load_from_disk
+except Exception as e:
+    print(e)
 with il_resources.path(resources, "config.json") as config_path:
     with open(str(config_path), "r") as f:
         config = json.loads(f.read())
@@ -204,7 +207,7 @@ class Tokenization_Scheme:
     def __str__(self):
         return(f"Rules: {self._rules}\n Rule Order: {self._rule_order}")
 
-    def apply(self, txt, ignore_rules=[], only_rule=None) -> str:
+    def apply(self, txt, ignore_rules=[], only_rule=None, forced_loose=False) -> str:
         """Applies orthographic combination rules to a string"""
         output = txt
         if self._normalize : output = unicode_normalize_chars(output, exclude=self._preserve)
@@ -220,11 +223,11 @@ class Tokenization_Scheme:
             reps = self._rules[only_rule]
             for rep in reps: 
                 output = re.sub(rep[0], rep[1], output)
-        if self._strict:
+        if self._strict and not forced_loose:
             toks = list(set(output)-set(" "))
             exceptions = [self.revert(tok) for tok in toks if self.revert(tok) not in self._tokens]
-            print(exceptions)
-            for exception in exceptions: output = re.sub(exception, "", output)
+            #print(exceptions)
+            for exception in exceptions: output = re.sub(re.escape(exception), "", output)
         return(output)
 
     def batch_apply(self, batch, key = "transcript", ignore_rules=[], only_rule=None):
@@ -296,14 +299,15 @@ class Tokenization_Scheme:
                     f.write(new_body)
             else: ts.to_file(os.path.join(path.parent, new_name+path.suffix))
 
-    def check_tokenization(self, text) -> list:
+    def check_tokenization(self, text, exclude=[" "], verbose=False) -> list:
         """Check to see if there are any tokens present in the text not present in the tokenization scheme"""
         # Take set of tokenized text (as all tokens are single characters after scheme application)
-        toks = list(set(self.apply(text)))
+        result = self.apply(text, forced_loose=True)
+        toks = list(set(result))
         toks = [self.revert(tok) for tok in toks]
-        toks_not_in_scheme = [tok for tok in toks if tok not in self._tokens]
-        if " " in toks_not_in_scheme: toks_not_in_scheme.remove(" ")
-        return(toks_not_in_scheme)
+        toks_not_in_scheme = [tok for tok in toks if tok not in self._tokens and tok not in exclude and tok != "\n"]
+        if verbose: return(toks_not_in_scheme, text, result)
+        else: return(toks_not_in_scheme)
     
     def save(self, out_path, name=None):
         out_path = pathlib.Path(out_path)
@@ -421,8 +425,45 @@ def explore_corpus(path, ext, tier_target = None, exclude_regex=None, tok=None):
 if __name__ == "__main__":
     #explore_corpus("C:/Users/bechl\code/npp_asr/unaligned-wavs/combined-corpus-w-flex", ".TextGrid", "words")
     
+    """
+    tok = Tokenization_Scheme("C:/Users/bechl/OneDrive - Michigan State University/Research/PennDutch/penndutch_ort.tsv")
+    explore_corpus("C:/Users/bechl/OneDrive - Michigan State University/Research/PennDutch/rf_penndutch_asr_training_data/edited/testing/", 
+                   ".eaf",exclude_regex="[#*]", tok=tok)
+    """
+    
     parser = ArgumentParser(formatter_class=ArgumentDefaultsHelpFormatter)
-    parser.add_argument("--change_path", default=None, help="Name of tokenization tsv to set as default in config.json")
+    parser.add_argument("-P", "--path", default=None, help="Path to tokenization scheme file (json or tsv)")
+    parser.add_argument("--change", action="store_true", help="Set path tokenization scheme as default in config.json")
+    parser.add_argument("--check", default=None, help="Path to corpus to check against tokenization scheme")
+    parser.add_argument("--hf", action="store_true", help="Flag to use if corpus is huggingface dataset")
+    parser.add_argument("--file_type", default=".eaf", help="Type of file to load for corpus stuff")
+    parser.add_argument("--explore_corpus", default = None, help="Set to a path to a corpus to try out character combinations")
+    parser.add_argument("--tier_target", default=None, help="Target tiers to include in corpus loading")
+    parser.add_argument("--exclude_regex", default=None, help="Regex for excluding utterances from corpus loading")
+    parser.add_argument("--check_exclude", default=" ", help="Pipe separated list string of chars to exclude from check")
     args = vars(parser.parse_args())
-    if args["change_path"] != None:
-        set_tokenization_path(args['change_path'])
+    if args["path"] != None: 
+        if args["change"]:
+            set_tokenization_path(args['path'])
+        else: def_tok = Tokenization_Scheme(args["path"])
+    if args["check"] != None: 
+        if not args["hf"]:
+            corpus = load_directory(args["check"], ext=args["file_type"])
+            for txt in corpus:
+                lines = txt[1].split("\n")
+                for line in lines:
+                    exc, inp, out = def_tok.check_tokenization(line, exclude = args["check_exclude"].split("|"), verbose=True)
+                    if len(exc) > 0 : 
+                        print(exc)
+                        print(inp,"->",out)
+        else:
+            corpus = load_from_disk(args["check"])
+            for line in corpus["transcript"]:
+                exc, inp, out = def_tok.check_tokenization(line, exclude = args["check_exclude"].split("|"), verbose=True)
+                if len(exc) > 0 : 
+                    print(exc)
+                    print(inp,"->",out)
+    if args["explore_corpus"] != None:
+        explore_corpus(args["explore_corpus"], args["file_type"], args["tier_target"], args["exclude_regex"])
+                
+    
